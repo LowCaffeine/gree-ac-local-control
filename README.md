@@ -8,6 +8,21 @@ Built with Kotlin + Jetpack Compose (Material 3). Android 8.0+ (minSdk 26), one 
 > Not affiliated with, endorsed by, or supported by Gree Electric Appliances or any AC manufacturer.
 > "Gree" is used only to describe protocol compatibility.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/home.png" width="230" alt="Home screen with one card per AC"><br><sub>Home</sub></td>
+    <td align="center"><img src="docs/screenshots/ac.png" width="230" alt="AC screen with temperature dial, mode and fan speed"><br><sub>AC controls</sub></td>
+    <td align="center"><img src="docs/screenshots/setup.png" width="230" alt="Add an AC: pick its hotspot and enter your home Wi-Fi"><br><sub>Add an AC</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="3"><img src="docs/screenshots/advanced.png" width="230" alt="Advanced settings open: swing, Turbo, Quiet, Sleep, light and more"><br><sub>Advanced settings</sub></td>
+  </tr>
+</table>
+
+<sub>Screens from the app's design; network and AC names are examples.</sub>
+
 ## Supported units
 
 ACs that use a **Gree-made Wi‑Fi module**, the kind normally set up with the Gree+ / EWPE Smart apps. Many brands sell units with these modules inside.
