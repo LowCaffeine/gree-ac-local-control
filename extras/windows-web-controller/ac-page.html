@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1720">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>AC Control</title>
+<style>
+  :root {
+    --bg: #f3f5f8; --card: #ffffff; --text: #111827; --muted: #6b7280;
+    --line: #e5e7eb; --chip: #eef1f5; --accent: #2563eb; --on: #16a34a;
+    --cool: #0ea5e9; --heat: #f97316; --shadow: 0 1px 3px rgba(0,0,0,.06), 0 6px 20px rgba(0,0,0,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1720; --card: #17212c; --text: #e6edf3; --muted: #8b98a8;
+            --line: #263241; --chip: #1f2b38; --shadow: none; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         padding: max(16px, env(safe-area-inset-top)) 16px 32px; }
+  header { display: flex; align-items: center; justify-content: space-between; max-width: 520px; margin: 0 auto 14px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+  .ghost { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 10px;
+           padding: 7px 12px; font-size: 14px; cursor: pointer; }
+  main { max-width: 520px; margin: 0 auto; display: grid; gap: 14px; }
+  .card { background: var(--card); border-radius: 18px; padding: 16px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .name { font-weight: 650; font-size: 18px; cursor: pointer; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .power { width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer;
+           background: var(--chip); color: var(--muted); display: grid; place-items: center; transition: .15s; flex: none; }
+  .power.on { background: var(--on); color: #fff; }
+  .power svg { width: 26px; height: 26px; }
+  .temp { display: flex; align-items: center; justify-content: center; gap: 22px; margin: 16px 0 14px; }
+  .step { width: 52px; height: 52px; border-radius: 14px; border: none; background: var(--chip);
+          color: var(--text); font-size: 26px; cursor: pointer; }
+  .set { font-size: 52px; font-weight: 300; min-width: 110px; text-align: center; font-variant-numeric: tabular-nums; }
+  .set small { font-size: 22px; color: var(--muted); }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 6px; }
+  .seg { display: flex; background: var(--chip); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; border: none; background: none; color: var(--muted); padding: 9px 0; border-radius: 9px;
+                font-size: 14px; cursor: pointer; font-weight: 550; }
+  .seg button.sel { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .seg button.sel.cool { color: var(--cool); }
+  .seg button.sel.heat { color: var(--heat); }
+  .off .temp, .off .label, .off .seg { opacity: .45; }
+  .offline { opacity: .6; }
+  .msg { text-align: center; color: var(--muted); padding: 40px 10px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff;
+           padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: .2s; pointer-events: none; }
+  .toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AC Control</h1>
+  <button class="ghost" id="rescan">Search ACs</button>
+</header>
+<main id="list"><div class="msg">Loading…</div></main>
+<div class="toast" id="toast"></div>
+
+<script>
+const MODES = [["Auto",0],["Cool",1,"cool"],["Dry",2],["Fan",3],["Heat",4,"heat"]];
+const FANS  = [["Auto",0],["1",1],["2",2],["3",3],["4",4],["5",5]];
+const POWER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>';
+let acs = [];
+let busy = 0;
+
+function toast(t) {
+  const el = document.getElementById("toast");
+  el.textContent = t; el.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+async function api(path) {
+  const r = await fetch(path, { cache: "no-store" });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "Request failed");
+  return j;
+}
+
+function roomTemp(s) {
+  if (!s || s.TemSen == null || s.TemSen === 0) return null;
+  return s.TemSen >= 40 ? s.TemSen - 40 : s.TemSen;
+}
+
+function segHtml(items, cur, opt, mac) {
+  return '<div class="seg">' + items.map(([label, v, cls]) =>
+    `<button class="${v === cur ? "sel " + (cls || "") : ""}" data-mac="${mac}" data-opt="${opt}" data-val="${v}">${label}</button>`
+  ).join("") + "</div>";
+}
+
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
+
+function render() {
+  const list = document.getElementById("list");
+  if (!acs.length) {
+    list.innerHTML = '<div class="msg">No ACs found. Make sure they are on your Wi-Fi, then tap “Search ACs”.</div>';
+    return;
+  }
+  list.innerHTML = acs.map(a => {
+    const s = a.status || {};
+    const on = s.Pow === 1;
+    const rt = roomTemp(s);
+    const sub = !a.online ? "Not responding" : (rt != null ? `Room ${rt}°C` : (on ? "On" : "Off"));
+    return `<section class="card ${on ? "" : "off"} ${a.online ? "" : "offline"}">
+      <div class="top">
+        <div><div class="name" data-rename="${a.mac}">${esc(a.name)}</div><div class="sub">${sub}</div></div>
+        <button class="power ${on ? "on" : ""}" data-mac="${a.mac}" data-opt="Pow" data-val="${on ? 0 : 1}" aria-label="Power">${POWER_ICON}</button>
+      </div>
+      <div class="temp">
+        <button class="step" data-mac="${a.mac}" data-opt="SetTem" data-val="${(s.SetTem || 24) - 1}" aria-label="Lower">−</button>
+        <div class="set">${s.SetTem ?? "–"}<small>°C</small></div>
+        <button class="step" data-mac="${a.mac}" data-opt="SetTem" data-val="${(s.SetTem || 24) + 1}" aria-label="Raise">+</button>
+      </div>
+      <div class="label">Mode</div>${segHtml(MODES, s.Mod, "Mod", a.mac)}
+      <div class="label">Fan</div>${segHtml(FANS, s.WdSpd, "WdSpd", a.mac)}
+    </section>`;
+  }).join("");
+}
+
+async function refresh() {
+  if (busy) return;
+  try { acs = await api("/api/list"); render(); }
+  catch (e) { document.getElementById("list").innerHTML = '<div class="msg">Can’t reach the PC. Is AC Control still running?</div>'; }
+}
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-opt]");
+  if (b) {
+    const { mac, opt } = b.dataset; const val = Number(b.dataset.val);
+    if (opt === "SetTem" && (val < 16 || val > 30)) return toast("Range is 16–30°C");
+    const a = acs.find(x => x.mac === mac);
+    if (a && a.status) { a.status[opt] = val; render(); }      // show it right away
+    busy++;
+    try { await api(`/api/set?mac=${mac}&opt=${opt}&val=${val}`); }
+    catch (err) { toast("Couldn’t reach the AC"); }
+    finally { busy--; setTimeout(refresh, 600); }
+    return;
+  }
+  const n = e.target.closest("[data-rename]");
+  if (n) {
+    const mac = n.dataset.rename;
+    const a = acs.find(x => x.mac === mac);
+    const name = prompt("Name this AC", a ? a.name : "");
+    if (name && name.trim()) {
+      await api(`/api/rename?mac=${mac}&name=${encodeURIComponent(name.trim())}`);
+      refresh();
+    }
+  }
+});
+
+document.getElementById("rescan").onclick = async () => {
+  toast("Searching…");
+  try { acs = await api("/api/rescan"); render(); toast(`Found ${acs.length}`); }
+  catch (e) { toast("Search failed"); }
+};
+
+refresh();
+setInterval(refresh, 8000);
+</script>
+</body>
+</html>

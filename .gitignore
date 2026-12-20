@@ -1,0 +1,46 @@
+# --- Gradle / build output ---
+.gradle/
+build/
+**/build/
+out/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+output-metadata.json
+
+# --- Local machine config (contains your SDK path) ---
+local.properties
+
+# --- Android Studio / IntelliJ ---
+.idea/
+*.iml
+*.ipr
+*.iws
+.navigation/
+
+# --- Signing: never commit keys or passwords ---
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore/*
+!keystore/keystore.properties.example
+signing.properties
+
+# --- Logs, OS and editor junk ---
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+
+# --- Python (tools/fake_ac.py) ---
+__pycache__/
+*.pyc
+.venv/
+
+# --- Windows web controller: saved AC names are created at runtime ---
+extras/windows-web-controller/ac-names.json
