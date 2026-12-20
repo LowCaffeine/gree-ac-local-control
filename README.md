@@ -1,6 +1,6 @@
 # AC Control
 
-An Android app for controlling **Gree-compatible air conditioners** directly over your home Wi‑Fi.
+An Android app for controlling **Gree-compatible air conditioners** (Tadiran, Cooper & Hunter, Tosot, Trane, Innova, Proklima, Heiwa, Ekokai, Lessar, Wilfa, Argo, Daitsu, Copmax, Syen and Altech) directly over your home Wi‑Fi.
 It talks to the AC's Wi‑Fi module over UDP (port 7000) on your local network: **no cloud, no account, no internet needed.**
 
 Built with Kotlin + Jetpack Compose (Material 3). Android 8.0+ (minSdk 26), one universal APK.
