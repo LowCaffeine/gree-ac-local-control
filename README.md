@@ -12,12 +12,10 @@ Built with Kotlin + Jetpack Compose (Material 3). Android 8.0+ (minSdk 26), one 
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/home.png" width="230" alt="Home screen with one card per AC"><br><sub>Home</sub></td>
-    <td align="center"><img src="docs/screenshots/ac.png" width="230" alt="AC screen with temperature dial, mode and fan speed"><br><sub>AC controls</sub></td>
-    <td align="center"><img src="docs/screenshots/setup.png" width="230" alt="Add an AC: pick its hotspot and enter your home Wi-Fi"><br><sub>Add an AC</sub></td>
-  </tr>
-  <tr>
-    <td align="center" colspan="3"><img src="docs/screenshots/advanced.png" width="230" alt="Advanced settings open: swing, Turbo, Quiet, Sleep, light and more"><br><sub>Advanced settings</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/home.png" width="190" alt="Home screen with one card per AC"><br><sub>Home</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/ac.png" width="190" alt="AC screen with temperature dial, mode and fan speed"><br><sub>AC controls</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/setup.png" width="190" alt="Add an AC: pick its hotspot and enter your home Wi-Fi"><br><sub>Add an AC</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/advanced.png" width="190" alt="Advanced settings open: swing, Turbo, Quiet, Sleep, light and more"><br><sub>Advanced settings</sub></td>
   </tr>
 </table>
 
@@ -45,21 +43,33 @@ If the vendor app offers a firmware update for the AC's Wi‑Fi module, **declin
 - **Home screen:** one card per AC with mode, fan speed, setpoint, room temperature (when the unit reports it) and a power button. Pull down or tap ⟳ to search again.
 - **Reorder:** press and hold a card to rearrange, then tap ✓ to save.
 - **Rename:** open an AC and tap its name.
-- **AC screen:** 270° temperature dial (drag the ring or use − / +), mode tiles (Auto, Cool, Dry, Fan, Heat), fan speed (Auto, 1–5) and the display light switch.
-- **Advanced controls**, shown only when your unit supports them: vertical/horizontal swing, Turbo, Quiet, Sleep, Ioniser (Health), Fresh air, X‑Fan (coil drying).
+- **AC screen:** 270° temperature dial (drag the ring or use − / +), mode tiles (Auto, Cool, Dry, Fan, Heat) and fan speed (Auto, 1–5).
+- **Advanced controls**, shown only when your unit supports them: vertical/horizontal swing, Turbo, Quiet, Sleep, display light, Ioniser (Health), Fresh air, X‑Fan (coil drying).
 - **Add an AC (+):** lists nearby AC hotspots by signal strength and sends your home Wi‑Fi details to the module, then waits for it to join your network.
 - **Local only:** device keys, names and last known IPs are stored on the phone. Status is polled every 5 s, only while the app is open.
 - ACs are tracked by MAC address, so they keep working when the router hands out a new IP.
 
 ## Install
 
-1. Download the latest `AC-Control-vX.Y.apk` from the [Releases page](https://github.com/lowcaffeine/AC-Control/releases).
+1. Download the latest `AC-Control-vX.Y.apk` from the [Releases page](https://github.com/LowCaffeine/gree-ac-local-control/releases).
 2. Open the APK on your phone. Android will ask you to **allow installing unknown apps** for your browser or file manager:
    *Settings → Apps → Special app access → Install unknown apps →* (your browser / Files app) *→ Allow from this source.*
 3. Install, then turn the permission back off if you like.
 4. Google Play Protect may show a warning because the app isn't from the Play Store. Choose *Install anyway* if you trust the build (or build it yourself, see below).
 
 Your phone needs to be on the **same Wi‑Fi network** as the ACs.
+
+### Wear OS (optional)
+
+> The Wear OS APK on the Releases page is built separately. Its source code is not included in this repository.
+
+Download `AC-Control-WearOS-vX.Y.apk` from the same Releases page, turn on *Developer options → Wireless debugging* on the watch, then from a computer with `adb` on the same Wi‑Fi:
+
+```sh
+adb pair WATCH_IP:PAIRING_PORT      # shown under "Pair new device"
+adb connect WATCH_IP:PORT           # shown on the Wireless debugging screen
+adb -s WATCH_IP:PORT install -r AC-Control-WearOS-vX.Y.apk
+```
 
 ### Permissions
 
@@ -113,7 +123,15 @@ Notes:
 
 ## Build from source
 
-- **Android Studio:** open this folder and choose *Build → Build APK(s)*. Studio generates the Gradle wrapper if it's missing (Gradle 8.14.3 was used).
+Requirements:
+
+- JDK 17
+- Android SDK 35
+- Gradle 8.14.3 (the repository has no Gradle wrapper)
+
+Then either:
+
+- **Android Studio:** open this folder and choose *Build → Build APK(s)*. Studio generates the Gradle wrapper if it's missing.
 - **Command line:** set `sdk.dir` in `local.properties` (git‑ignored), then run `gradle assembleRelease`.
 
 ### Release signing (maintainers)
@@ -141,7 +159,7 @@ Source: `app/src/main/java/dev/accontrol/gree/`
 
 - AES‑128‑ECB with the generic key `a3K8Bx%2r8Y7#xDh`, PKCS7, Base64 (older modules).
 - AES‑128‑GCM with the generic GCM key, fixed nonce and AAD `qualcomm-test` (newer modules).
-- Messages: `scan`, `bind`, `status`, `cmd`, `wlan`. After `bind` each module returns its own device key, which is stored only on your phone.
+- Messages: `scan`, `bind`, `status`, `cmd`, `wlan`. After `bind` each module returns its own device key, which the app saves on your phone (Android backup may include it).
 - If a status or command gets no answer, the app searches again (updating the IP), re‑binds and retries once.
 
 ## Extras
