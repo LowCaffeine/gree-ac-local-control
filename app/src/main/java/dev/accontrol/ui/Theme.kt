@@ -32,6 +32,7 @@ object Pal {
     val OnCool = Color(0xFF06121D)
     val Heat = Color(0xFFFF8A3D)
     val Warn = Color(0xFFFFB07A)
+    val Danger = Color(0xFFE5484D)
 }
 
 /** Colours for one AC mode (Heat and Cool are the design's; the rest follow the same recipe). */

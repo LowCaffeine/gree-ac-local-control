@@ -3,6 +3,7 @@ package dev.accontrol.gree
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -58,6 +59,9 @@ class GreeClientTest {
         assertEquals(1, st["Pow"]); assertEquals(22, st["SetTem"]); assertEquals(1, st["Mod"])
         assertEquals(3, st["WdSpd"]); assertEquals(0, st["Lig"])
 
+        // a refused command must not look like a success
+        assertFalse(c.command("127.0.0.1", mac, b.key, b.gcm, listOf("Nope"), listOf(1)))
+
         // wrong key must surface as BadKey (triggers a re-bind in the app)
         try {
             c.status("127.0.0.1", mac, "0000000000000000", b.gcm, GreeClient.STATUS_COLS)
@@ -82,6 +86,15 @@ class GreeClientTest {
 
         val r = c.sendWlan(InetAddress.getByName("127.0.0.1"), "MyHomeWiFi", "pa/ss\"w", {})
         assertEquals("""{"t":"ret","r":200}""", r)
+    }
+
+    /** An AC that broadcasts don't reach is found by asking each address, at its real address. */
+    @Test fun sweepFindsAnAcWithoutBroadcast() {
+        val port = System.getenv("FAKE_AC_ECB")?.toIntOrNull()
+        assumeTrue(port != null)
+        val hosts = (2..60).map { InetAddress.getByName("127.0.0.$it") } + InetAddress.getByName("127.0.0.1")
+        val found = runBlocking { GreeClient(port = port!!).scan(emptyList(), windowMs = 1500, sweep = hosts) }
+        assertEquals(listOf("127.0.0.1"), found.map { it.ip })
     }
 
     @Test fun ecbDevice() {

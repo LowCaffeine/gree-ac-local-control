@@ -18,7 +18,6 @@ internal object Json {
     private fun StringBuilder.value(v: Any?) {
         when (v) {
             null -> append("null")
-            is Raw -> append(v.json)
             is String -> str(v)
             is Number, is Boolean -> append(v.toString())
             is Collection<*> -> {
@@ -43,7 +42,4 @@ internal object Json {
         }
         append('"')
     }
-
-    /** Already-encoded JSON to embed as-is. */
-    class Raw(val json: String)
 }

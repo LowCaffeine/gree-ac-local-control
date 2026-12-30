@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -47,7 +50,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -58,6 +66,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.accontrol.data.AcUi
 import dev.accontrol.data.Hotspot
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +104,7 @@ fun HomeScreen(
     reorder: Boolean,
     onReorderStart: () -> Unit,
     onReorderDone: (List<String>) -> Unit,
+    onRemove: (AcUi) -> Unit,
     onRefresh: () -> Unit,
     onAdd: () -> Unit,
     onOpen: (String) -> Unit,
@@ -103,9 +114,14 @@ fun HomeScreen(
     val spacingPx = with(LocalDensity.current) { 18.dp.toPx() }
 
     // Working order while rearranging; saved when ✓ (or back) is pressed.
-    val order = remember { mutableStateListOf<String>() }
+    val order = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>({ it.toList() }, { it.toMutableStateList() })) {
+        mutableStateListOf()
+    }
+    val listState = rememberLazyListState()
+    val fits = !listState.canScrollForward && !listState.canScrollBackward
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    var fingerTravel by remember { mutableFloatStateOf(0f) } // since the card was picked up
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     var container by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
@@ -119,6 +135,11 @@ fun HomeScreen(
         onReorderDone(shown.map { it.mac })
     }
     BackHandler(enabled = reorder) { finish() }
+    LaunchedEffect(devices) {
+        // Removed cards must not stay in the order, or their neighbours couldn't swap.
+        if (reorder) order.retainAll(devices.map { it.mac }.toSet())
+        if (reorder && devices.isEmpty()) finish()
+    }
 
     val reorderNow by rememberUpdatedState(reorder)
     val startReorder by rememberUpdatedState(onReorderStart)
@@ -127,10 +148,44 @@ fun HomeScreen(
     val online = devices.count { it.online }
     val running = devices.count { it.running }
     val summary = when {
-        reorder -> "Hold and drag to rearrange · tap ✓ when done"
+        reorder && fits -> "Hold and drag to rearrange · tap ✓ when done"
+        reorder -> "Drag a card by its handle · tap ✓ when done"
         devices.isEmpty() && (scanning || !scannedOnce) -> "Searching your Wi‑Fi…"
         devices.isEmpty() -> "No ACs found yet"
         else -> "$online of ${devices.size} AC${if (devices.size == 1) "" else "s"} online · $running running"
+    }
+
+    /** Swaps the dragged card with a neighbour once it's more than halfway over it. */
+    fun swapIfPassed(key: String) {
+        val i = order.indexOf(key)
+        if (i < 0 || dragOffset == 0f) return
+        val to = if (dragOffset > 0) i + 1 else i - 1
+        val h = bounds[order.getOrNull(to) ?: return]?.height ?: return
+        if (abs(dragOffset) <= h / 2) return
+        // Keep the list where it is, even when the first visible card is the one that moves.
+        listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        order.add(to, order.removeAt(i))
+        dragOffset += if (to > i) -(h + spacingPx) else h + spacingPx
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    // Scroll along while a card is held near the top or bottom edge.
+    val handlePx = with(LocalDensity.current) { 96.dp.toPx() } // side padding + card padding + handle
+    val edgePx = with(LocalDensity.current) { 48.dp.toPx() }
+    LaunchedEffect(dragKey) {
+        val key = dragKey ?: return@LaunchedEffect
+        while (true) {
+            withFrameNanos { }
+            val card = bounds[key] ?: continue
+            val height = container?.size?.height ?: continue
+            val speed = when {
+                fingerTravel > 0 && card.bottom + dragOffset > height - edgePx -> edgePx / 5
+                fingerTravel < 0 && card.top + dragOffset < edgePx -> -edgePx / 5
+                else -> continue
+            }
+            val moved = listState.scrollBy(speed)
+            if (moved != 0f) { dragOffset += moved; swapIfPassed(key) }
+        }
     }
 
     PullToRefreshBox(isRefreshing = scanning, onRefresh = { if (!reorder) onRefresh() }, modifier = Modifier.fillMaxSize()) {
@@ -143,6 +198,17 @@ fun HomeScreen(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val key = bounds.entries.firstOrNull { it.value.contains(down.position) }?.key
                             ?: return@awaitEachGesture
+                        // With more cards than fit, only the handle moves a card; elsewhere a swipe scrolls.
+                        val scrolls = reorderNow && (listState.canScrollForward || listState.canScrollBackward) &&
+                            down.position.x < size.width - handlePx
+                        if (scrolls) {
+                            val s = awaitTouchSlopOrCancellation(down.id) { c, _ -> c.consume() } ?: return@awaitEachGesture
+                            drag(s.id) { c ->
+                                listState.dispatchRawDelta(-c.positionChange().y)
+                                c.consume()
+                            }
+                            return@awaitEachGesture
+                        }
                         val start = if (reorderNow) {
                             awaitTouchSlopOrCancellation(down.id) { c, _ -> c.consume() }
                         } else {
@@ -153,34 +219,24 @@ fun HomeScreen(
                             order.addAll(currentDevices.map { it.mac })
                             startReorder()
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        } else {
+                            // ACs found since rearranging started can be moved too.
+                            currentDevices.forEach { if (it.mac !in order) order.add(it.mac) }
                         }
                         dragKey = key
                         dragOffset = 0f
+                        fingerTravel = 0f
                         drag(start.id) { c ->
                             dragOffset += c.positionChange().y
+                            fingerTravel += c.positionChange().y
                             c.consume()
-                            val i = order.indexOf(key)
-                            if (i < 0) return@drag
-                            if (dragOffset > 0 && i < order.size - 1) {
-                                val h = bounds[order[i + 1]]?.height ?: return@drag
-                                if (dragOffset > h / 2) {
-                                    order.add(i + 1, order.removeAt(i))
-                                    dragOffset -= h + spacingPx
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            } else if (dragOffset < 0 && i > 0) {
-                                val h = bounds[order[i - 1]]?.height ?: return@drag
-                                if (-dragOffset > h / 2) {
-                                    order.add(i - 1, order.removeAt(i))
-                                    dragOffset += h + spacingPx
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
+                            swapIfPassed(key)
                         }
                         dragKey = null
                         dragOffset = 0f
                     }
                 },
+            state = listState,
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             userScrollEnabled = !reorder,
@@ -195,13 +251,9 @@ fun HomeScreen(
                         Text(summary, fontSize = 14.sp, color = Pal.Muted, modifier = Modifier.padding(top = 4.dp))
                     }
                     if (!reorder) {
-                        val spin = rememberInfiniteTransition(label = "spin")
-                        val angle by spin.animateFloat(
-                            0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "a"
-                        )
                         SquareIconButton(
                             AcIcons.Refresh, "Search for ACs", onRefresh,
-                            iconModifier = if (scanning) Modifier.rotate(angle) else Modifier,
+                            iconModifier = if (scanning) Modifier.rotate(spinAngle()) else Modifier,
                         )
                         Spacer(Modifier.width(8.dp))
                     }
@@ -220,6 +272,7 @@ fun HomeScreen(
                     reorder = reorder,
                     onOpen = { onOpen(d.mac) },
                     onPower = { onPower(d) },
+                    onRemove = { onRemove(d) },
                     modifier = Modifier
                         .animateItem(
                             fadeInSpec = null,
@@ -269,8 +322,17 @@ fun HomeScreen(
     }
 }
 
+/** Angle of the refresh icon; only composed (and so only animating) during a search. */
 @Composable
-private fun AcCard(d: AcUi, reorder: Boolean, onOpen: () -> Unit, onPower: () -> Unit, modifier: Modifier) {
+private fun spinAngle(): Float {
+    val angle by rememberInfiniteTransition(label = "spin").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "a"
+    )
+    return angle
+}
+
+@Composable
+private fun AcCard(d: AcUi, reorder: Boolean, onOpen: () -> Unit, onPower: () -> Unit, onRemove: () -> Unit, modifier: Modifier) {
     val mode = AcMode.of(d.mod)
     val s = mode.style
     val running = d.running
@@ -292,6 +354,18 @@ private fun AcCard(d: AcUi, reorder: Boolean, onOpen: () -> Unit, onPower: () ->
             .padding(18.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {
+            if (reorder) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onRemove)
+                        .semantics { contentDescription = "Remove ${d.name}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(28.dp).background(Pal.Danger, CircleShape), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(12.dp, 2.5.dp).background(Color.White, RoundedCornerShape(2.dp)))
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(d.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Pal.Text, maxLines = 1)
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -1,6 +1,8 @@
 package dev.accontrol.gree
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
@@ -35,8 +37,13 @@ class GreeClient(
 
     private fun now() = System.currentTimeMillis()
 
-    /** Broadcast (and unicast to known IPs) a scan and collect replies for [windowMs]. */
-    suspend fun scan(targets: Collection<InetAddress>, windowMs: Long = 2500): List<Found> =
+    /**
+     * Broadcast (and unicast to known IPs) a scan and collect replies for [windowMs]. [sweep]
+     * lists addresses to ask one by one as well, for networks that don't pass broadcasts on.
+     */
+    suspend fun scan(
+        targets: Collection<InetAddress>, windowMs: Long = 2500, sweep: List<InetAddress> = emptyList(),
+    ): List<Found> =
         withContext(Dispatchers.IO) {
             val found = LinkedHashMap<String, Found>()
             DatagramSocket().use { s ->
@@ -47,6 +54,13 @@ class GreeClient(
                     runCatching { s.send(DatagramPacket(msg, msg.size, a, port)) }
                 }
                 blast()
+                // Spread out: addresses nobody uses hold up the sending buffer for a moment.
+                val sweeping = launch {
+                    sweep.chunked(16).forEach { part ->
+                        part.forEach { a -> runCatching { s.send(DatagramPacket(msg, msg.size, a, port)) } }
+                        delay(60)
+                    }
+                }
                 val start = now()
                 var resent = false
                 val buf = ByteArray(8192)
@@ -59,6 +73,7 @@ class GreeClient(
                     parseScanReply(String(p.data, 0, p.length, Charsets.UTF_8), ip)
                         ?.let { found.putIfAbsent(it.mac, it) }
                 }
+                sweeping.cancel()
             }
             found.values.toList()
         }

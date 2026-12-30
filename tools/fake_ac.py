@@ -3,7 +3,7 @@
 usage: fake_ac.py <port> <ecb|gcm> <mac>
 ECB mode pads replies with ZEROS (not PKCS7) to check the client's lenient decrypt.
 GCM mode ignores ECB binds entirely, so the client must fall back."""
-import base64, json, socket, sys
+import base64, json, os, socket, sys, tempfile
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 PORT, MODE, MAC = int(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -16,7 +16,7 @@ state = {"Pow": 0, "Mod": 4, "SetTem": 25, "WdSpd": 0, "TemSen": 63, "Lig": 1, "
          "SwUpDn": 0, "Tur": 0, "Quiet": 0, "SwhSlp": 0, "SlpMod": 0, "Health": 0, "Blo": 0}
 if MODE == "gcm":
     state.update({"SwingLfRig": 0, "Air": 0, "TemSen": 0})  # GCM fake: full set, but no room sensor (reports 0)
-log = open(f"/tmp/fake_ac_{PORT}.log", "w", buffering=1)
+log = open(os.path.join(tempfile.gettempdir(), f"fake_ac_{PORT}.log"), "w", buffering=1)
 
 def ecb_enc(obj, key):
     raw = json.dumps(obj).encode()
@@ -83,6 +83,8 @@ while True:
             cols = [c for c in inner["cols"] if c in state]  # unsupported fields are left out
             reply(s, addr, {"t": "dat", "mac": MAC, "r": 200, "cols": cols, "dat": [state[c] for c in cols]}, DEVKEY)
         elif it == "cmd":
+            if any(k not in state for k in inner["opt"]):  # unknown field: refuse the command
+                reply(s, addr, {"t": "res", "mac": MAC, "r": 400}, DEVKEY); continue
             for k, v in zip(inner["opt"], inner["p"]):
                 state[k] = v
                 if k == "Tur" and v: state["Quiet"] = 0   # Turbo and Quiet cancel each other

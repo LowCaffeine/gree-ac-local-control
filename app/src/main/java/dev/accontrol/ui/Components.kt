@@ -1,7 +1,6 @@
 package dev.accontrol.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -111,22 +110,6 @@ fun SectionLabel(text: String) {
     )
 }
 
-/** The design's pill switch. */
-@Composable
-fun PillSwitch(checked: Boolean, color: Color, thumbOn: Color) {
-    val bg by animateColorAsState(if (checked) color else Pal.Segment, label = "sw")
-    val x by animateDpAsState(if (checked) 24.dp else 4.dp, label = "swx")
-    Box(Modifier.size(52.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(bg)) {
-        Box(
-            Modifier
-                .padding(start = x, top = 4.dp)
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(if (checked) thumbOn else Pal.Muted)
-        )
-    }
-}
-
 @Composable
 fun darkFieldColors() = TextFieldDefaults.colors(
     focusedContainerColor = Pal.Card,
@@ -178,6 +161,33 @@ fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Uni
                 TextButton(onClick = { onSave(value.text) }, enabled = value.text.isNotBlank()) {
                     Text("Save", color = Pal.Cool, fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun RemoveDialog(name: String, onDismiss: () -> Unit, onRemove: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(Pal.Card)
+                .border(1.dp, Pal.Border, RoundedCornerShape(22.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("Remove $name?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Pal.Text)
+            Text(
+                "It's removed from this app and your watch. The AC itself isn't changed. " +
+                    "To bring it back, tap ⟳ on Home while it's on your Wi‑Fi, or add it again with +.",
+                fontSize = 14.sp, color = Pal.Muted, lineHeight = 20.sp,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Cancel", color = Pal.Muted) }
+                Spacer(Modifier.size(4.dp))
+                TextButton(onClick = onRemove) { Text("Remove", color = Pal.Danger, fontWeight = FontWeight.SemiBold) }
             }
         }
     }

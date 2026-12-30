@@ -13,7 +13,10 @@ import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
 import dev.accontrol.data.AcRepository
 import dev.accontrol.data.Hotspot
+import dev.accontrol.data.joinedAc
+import dev.accontrol.data.setupFailure
 import dev.accontrol.gree.GreeClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -69,10 +72,11 @@ class SetupController(context: Context, private val repo: AcRepository, private 
 
     fun start(hotspot: String, ssid: String, password: String) {
         if (job?.isActive == true) return
-        repo.homeSsid = ssid
         job = scope.launch {
             try {
                 run(hotspot, ssid, password)
+            } catch (e: CancellationException) {
+                throw e // left the screen: nothing went wrong
             } catch (e: Exception) {
                 if (_state.value !is SetupState.Done) _state.value = SetupState.Failed(e.message ?: "Something went wrong")
             }
@@ -95,12 +99,17 @@ class SetupController(context: Context, private val repo: AcRepository, private 
             )
             return
         }
+        var acknowledged = false // did the AC reply to the Wi-Fi details?
         try {
             _state.value = SetupState.Working(2, "Sending your Wi‑Fi details to the AC…")
             val targets = linkedSetOf<InetAddress>()
             link.gateway?.let { targets += it }
-            targets += InetAddress.getByName("192.168.1.1") // module's fixed address in hotspot (AP) mode
-            for (t in targets) gree.sendWlan(t, ssid, password) { s -> runCatching { link.network.bindSocket(s) } }
+            targets += InetAddress.getByName("192.168.1.1")
+            // Not caught: without this the password would go out on another network.
+            for (t in targets) {
+                acknowledged = gree.sendWlan(t, ssid, password) { s -> link.network.bindSocket(s) } != null
+                if (acknowledged) break // its hotspot may be gone already
+            }
         } finally {
             link.release()
         }
@@ -108,15 +117,20 @@ class SetupController(context: Context, private val repo: AcRepository, private 
         _state.value = SetupState.Working(3, "Waiting for the AC to join $ssid… (up to 90 s)")
         delay(6000) // let the phone return to home Wi-Fi
         val deadline = System.currentTimeMillis() + 90_000
+        var backOnWifi = false
         while (System.currentTimeMillis() < deadline) {
             if (repo.net.isOnWifi()) {
-                val macs = repo.scan()
-                val fresh = macs.filter { it !in knownBefore }
-                val match = fresh.firstOrNull { hint != null && it.endsWith(hint) } ?: fresh.firstOrNull()
+                backOnWifi = true
+                val macs = repo.scan(restore = { hint == null || it.endsWith(hint) })
+                val match = joinedAc(macs, knownBefore, hint)
                 if (match != null) {
+                    repo.homeSsid = ssid // this name works, so suggest it next time
+                    // Added again: its saved key may be from before the reset.
+                    var fresh = match !in knownBefore || repo.rebind(match)
                     // give bind a moment if the first attempt raced the module boot
                     repeat(3) {
-                        if (repo.device(match)?.key == null) { delay(2000); repo.scan() }
+                        if (!fresh) { delay(2000); fresh = repo.rebind(match) }
+                        else if (repo.device(match)?.key == null) { delay(2000); repo.scan() }
                     }
                     val d = repo.device(match)
                     _state.value = SetupState.Done(match, d?.name ?: "AC ${match.takeLast(4)}")
@@ -126,9 +140,8 @@ class SetupController(context: Context, private val repo: AcRepository, private 
             }
             delay(4000)
         }
-        _state.value = SetupState.Failed(
-            "The AC didn't show up on $ssid. Check the password and that it's the 2.4 GHz network, then put the AC in pairing mode again and retry."
-        )
+        val visible = if (backOnWifi) repo.hotspots.stillVisible(hotspotSsid) else null
+        _state.value = SetupState.Failed(setupFailure(ssid, hotspotSsid, backOnWifi, acknowledged, visible))
     }
 
     private class Link(val network: Network, val gateway: InetAddress?, val release: () -> Unit)

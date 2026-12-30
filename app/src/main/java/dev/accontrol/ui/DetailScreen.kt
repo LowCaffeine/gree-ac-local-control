@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -50,10 +52,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.accontrol.data.AcUi
-import kotlin.math.atan2
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -61,14 +62,15 @@ fun DetailScreen(
     d: AcUi,
     onBack: () -> Unit,
     onRename: () -> Unit,
-    onPower: (Boolean) -> Unit,
+    onPower: () -> Unit,
     onTemp: (Int) -> Unit,
+    onStep: (Int) -> Unit,
     onMode: (Int) -> Unit,
     onFan: (Int) -> Unit,
     advancedOpen: Boolean,
     onToggleAdvanced: () -> Unit,
     onSwing: (field: String, value: Int) -> Unit,
-    onToggle: (field: String, on: Boolean) -> Unit,
+    onToggle: (field: String) -> Unit,
 ) {
     val mode = AcMode.of(d.mod)
     val s = mode.style
@@ -86,10 +88,11 @@ fun DetailScreen(
         )
     }
 
+    val scroll = rememberScrollState()
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -111,8 +114,8 @@ fun DetailScreen(
             PowerButton(
                 on = on && enabled, style = s, size = 44.dp,
                 description = if (on) "Turn off" else "Turn on",
-                enabled = enabled,
-            ) { onPower(!on) }
+                enabled = enabled, onClick = onPower,
+            )
         }
 
         if (!enabled && !d.connecting) {
@@ -132,6 +135,7 @@ fun DetailScreen(
                 label = if (on) mode.verb else "OFF · SET TO",
                 room = d.temSen,
                 enabled = enabled,
+                pageScrolls = { scroll.canScrollForward || scroll.canScrollBackward },
                 onSet = onTemp,
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
             )
@@ -140,8 +144,8 @@ fun DetailScreen(
                 Modifier.fillMaxWidth().offset(y = (-8).dp),
                 horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
             ) {
-                StepButton("−", "Lower temperature", enabled && d.setTem > 16) { onTemp(d.setTem - 1) }
-                StepButton("+", "Raise temperature", enabled && d.setTem < 30) { onTemp(d.setTem + 1) }
+                StepButton("−", "Lower temperature", enabled && d.setTem > 16) { onStep(-1) }
+                StepButton("+", "Raise temperature", enabled && d.setTem < 30) { onStep(+1) }
             }
 
             Column {
@@ -240,7 +244,10 @@ private fun ModeTile(m: AcMode, selected: Boolean, enabled: Boolean, modifier: M
     }
 }
 
-/** 270° arc dial; drag along the ring (or tap it) to set the temperature. */
+/**
+ * 270° arc dial; drag along the ring (or tap it) to set the temperature. When the page can
+ * scroll, an up/down swipe that starts on the ring but away from the thumb scrolls the page.
+ */
 @Composable
 private fun TempDial(
     temp: Int,
@@ -249,12 +256,14 @@ private fun TempDial(
     label: String,
     room: Int?,
     enabled: Boolean,
+    pageScrolls: () -> Boolean,
     onSet: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     val currentTemp by rememberUpdatedState(temp)
     val currentOnSet by rememberUpdatedState(onSet)
+    val currentPageScrolls by rememberUpdatedState(pageScrolls)
     val frac by animateFloatAsState((temp - 16) / 14f, label = "frac")
     val arcColor by animateColorAsState(if (active) style.color else Color(0xFF3A424E), label = "arc")
 
@@ -269,24 +278,37 @@ private fun TempDial(
                     val dist = hypot(p.x - size.width / 2f, p.y - size.height / 2f)
                     return dist > outer - 44.dp.toPx() && dist < outer + 30.dp.toPx()
                 }
-                fun apply(p: Offset) {
-                    val deg = Math.toDegrees(atan2((p.y - size.height / 2f).toDouble(), (p.x - size.width / 2f).toDouble()))
-                    var rel = ((deg - 135 + 720) % 360)
-                    if (rel > 270) rel = if (rel > 315) 0.0 else 270.0
-                    val t = (16 + (rel / 270.0 * 14)).roundToInt().coerceIn(16, 30)
-                    if (t != currentTemp) {
+                fun onThumb(p: Offset): Boolean {
+                    val a = Math.toRadians(135 + 270 * (currentTemp - 16) / 14.0)
+                    return hypot(p.x - size.width / 2f - outer * cos(a).toFloat(), p.y - size.height / 2f - outer * sin(a).toFloat()) < 36.dp.toPx()
+                }
+                /** Sets the temperature for a touch at [p] and returns it. */
+                fun apply(p: Offset, last: Int?): Int {
+                    val t = dialTemp(p.x - size.width / 2f, p.y - size.height / 2f, last)
+                    if (t != (last ?: currentTemp)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         currentOnSet(t)
                     }
+                    return t
                 }
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!near(down.position)) return@awaitEachGesture
-                    down.consume()
-                    apply(down.position)
-                    drag(down.id) { change ->
+                    val grabbed = onThumb(down.position) || !currentPageScrolls()
+                    var moved = false
+                    val start = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                        moved = true
+                        if (grabbed || abs(over.x) > abs(over.y)) change.consume() // else the page scrolls
+                    }
+                    if (start == null) {
+                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                        if (!moved && up?.changedToUp() == true) { up.consume(); apply(up.position, null) }
+                        return@awaitEachGesture
+                    }
+                    var last = apply(start.position, currentTemp)
+                    drag(start.id) { change ->
                         change.consume()
-                        apply(change.position)
+                        last = apply(change.position, last)
                     }
                 }
             },

@@ -1,5 +1,10 @@
 package dev.accontrol.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -35,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -71,12 +77,26 @@ fun SetupScreen(
     var password by rememberSaveable { mutableStateOf("") }
     var showPw by rememberSaveable { mutableStateOf(false) }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    /** The picked AC dropped out of the list; never swap in another one, it could be a neighbour's. */
+    var lostPick by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Android won't show the permission question any more; only its settings can change it. */
+    var blocked by rememberSaveable { mutableStateOf(false) }
+    val activity = LocalContext.current as? Activity
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        blocked = result[Manifest.permission.ACCESS_FINE_LOCATION] == false &&
+            activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false
         onPermissionResult()
     }
     LaunchedEffect(hasPermission) { if (hasPermission) onSearch() }
     LaunchedEffect(hotspots) {
-        if (picked == null || hotspots.none { it.ssid == picked }) picked = hotspots.firstOrNull()?.ssid ?: picked
+        val current = picked
+        if (current == null) {
+            if (lostPick == null) picked = hotspots.firstOrNull()?.ssid
+        } else if (hotspots.none { it.ssid == current }) {
+            lostPick = current
+            picked = null
+        }
     }
 
     val busy = state is SetupState.Working
@@ -123,13 +143,18 @@ fun SetupScreen(
             Text("Strongest signal is usually the one you're next to.", fontSize = 13.sp, color = Pal.Muted)
             Spacer(Modifier.height(12.dp))
             if (!hasPermission) {
-                InfoBox("To list nearby AC hotspots, allow access to nearby Wi‑Fi.")
+                InfoBox("To list nearby AC hotspots, Android needs location access set to Precise.")
                 Spacer(Modifier.height(8.dp))
-                SmallButton("Allow Wi‑Fi scan") { launcher.launch(permissions) }
+                if (blocked) SmallButton("Open app settings") {
+                    activity?.let {
+                        it.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", it.packageName, null)))
+                    }
+                } else SmallButton("Allow Wi‑Fi scan") { launcher.launch(permissions) }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (lostPick != null && picked == null) InfoBox("$lostPick is no longer in the list. Pick the AC again.")
                     hotspots.forEach { h ->
-                        HotspotRow(h, nameFor(h), selected = manual.isBlank() && picked == h.ssid) { picked = h.ssid; manual = "" }
+                        HotspotRow(h, nameFor(h), selected = manual.isBlank() && picked == h.ssid) { picked = h.ssid; manual = ""; lostPick = null }
                     }
                     if (hotspots.isEmpty() && !searching) {
                         InfoBox("No AC hotspots found. Check the AC beeped, and that Location is on, then search again.")
