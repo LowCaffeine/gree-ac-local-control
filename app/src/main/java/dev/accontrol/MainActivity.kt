@@ -42,15 +42,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.accontrol.data.ControlPath
+import dev.accontrol.data.suggestedSsid
 import dev.accontrol.setup.SetupState
 import dev.accontrol.ui.AcTheme
 import dev.accontrol.ui.DetailScreen
 import dev.accontrol.ui.HomeScreen
 import dev.accontrol.ui.Pal
+import dev.accontrol.ui.RemoveDialog
 import dev.accontrol.ui.RenameDialog
 import dev.accontrol.ui.SetupScreen
 import kotlinx.coroutines.launch
@@ -91,6 +94,7 @@ private fun Root(app: AcApp) {
     // "home", "ac:<mac>", "setup"
     var screen by rememberSaveable { mutableStateOf("home") }
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var permTick by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -104,14 +108,23 @@ private fun Root(app: AcApp) {
 
     var reorder by rememberSaveable { mutableStateOf(false) }
 
-    // Footer: "Local control · <Wi-Fi name>" (Cloud control is reserved for a future remote mode).
+    // Footer: "Local control · <Wi-Fi name>".
     val ctx = LocalContext.current
     val wifiName by repo.net.wifiName.collectAsStateWithLifecycle()
     val onWifi by repo.net.onWifi.collectAsStateWithLifecycle()
     val hasLocation = remember(permTick) {
         ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
-    val path: ControlPath = if (onWifi) ControlPath.Local(wifiName ?: repo.lastWifiName) else ControlPath.NoWifi
+    // Permissions may have been changed in the phone's settings meanwhile.
+    LifecycleResumeEffect(Unit) {
+        permTick++
+        repo.net.watchWifi() // the name can only be read while the app is on screen
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(screen) { repo.setupOpen = screen == "setup" }
+    val path: ControlPath = if (onWifi) ControlPath.Local(
+        wifiName, reachable = !scannedOnce || devices.isEmpty() || devices.any { it.online || it.connecting },
+    ) else ControlPath.NoWifi
     val nameHidden = path is ControlPath.Local && path.network == null && !hasLocation
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permTick++
@@ -148,10 +161,11 @@ private fun Root(app: AcApp) {
                     reorder = reorder,
                     onReorderStart = { reorder = true },
                     onReorderDone = { macs -> repo.reorder(macs); reorder = false },
+                    onRemove = { d -> removing = d.mac },
                     onRefresh = repo::refresh,
                     onAdd = { go("setup") },
                     onOpen = { go("ac:$it") },
-                    onPower = { d -> repo.setPower(d.mac, d.pow != 1) },
+                    onPower = { d -> repo.togglePower(d.mac) },
                 )
                 s.startsWith("ac:") -> {
                     val mac = s.removePrefix("ac:")
@@ -163,14 +177,15 @@ private fun Root(app: AcApp) {
                             d = d,
                             onBack = { go("home") },
                             onRename = { renaming = mac },
-                            onPower = { repo.setPower(mac, it) },
+                            onPower = { repo.togglePower(mac) },
                             onTemp = { repo.setTemp(mac, it) },
+                            onStep = { repo.stepTemp(mac, it) },
                             onMode = { repo.setMode(mac, it) },
                             onFan = { repo.setFan(mac, it) },
                             advancedOpen = advancedOpen,
                             onToggleAdvanced = { app.uiPrefs.setAdvancedOpen(!advancedOpen) },
                             onSwing = { field, v -> repo.setSwing(mac, field, v) },
-                            onToggle = { field, on -> repo.setToggle(mac, field, on) },
+                            onToggle = { field -> repo.toggle(mac, field) },
                         )
                     }
                 }
@@ -182,7 +197,7 @@ private fun Root(app: AcApp) {
                         hasPermission = remember(permTick) { repo.hotspots.hasPermission() },
                         permissions = repo.hotspots.requiredPermissions(),
                         state = setupState,
-                        initialSsid = remember { repo.homeSsid ?: wifiName ?: repo.lastWifiName ?: "" },
+                        initialSsid = remember { suggestedSsid(wifiName, repo.homeSsid, repo.lastWifiName) },
                         onPermissionResult = {
                             permTick++
                             repo.net.watchWifi()
@@ -201,6 +216,12 @@ private fun Root(app: AcApp) {
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp)) { data ->
             Snackbar(data, shape = RoundedCornerShape(14.dp), containerColor = Pal.Card, contentColor = Pal.Text)
         }
+    }
+
+    removing?.let { mac ->
+        val d = devices.firstOrNull { it.mac == mac }
+        if (d == null) removing = null
+        else RemoveDialog(d.name, onDismiss = { removing = null }, onRemove = { repo.remove(mac); removing = null })
     }
 
     renaming?.let { mac ->

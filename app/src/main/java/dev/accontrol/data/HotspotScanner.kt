@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -28,11 +29,21 @@ class HotspotScanner(context: Context) {
             Manifest.permission.ACCESS_COARSE_LOCATION,
         )
 
-    /** Scan results need NEARBY_WIFI_DEVICES on 13+, fine location before that. */
-    fun hasPermission(): Boolean {
-        val p = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
-        else Manifest.permission.ACCESS_FINE_LOCATION
-        return app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    /**
+     * Listing Wi-Fi networks needs precise location, on Android 13+ as well: "Nearby devices"
+     * alone, or approximate location, gives an empty list.
+     */
+    fun hasPermission(): Boolean =
+        app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Is this hotspot in a scan made in the last [withinMs]? Null if there's no scan that recent. */
+    @SuppressLint("MissingPermission")
+    suspend fun stillVisible(ssid: String, withinMs: Long = 20_000): Boolean? {
+        scan()
+        val now = SystemClock.elapsedRealtime()
+        val recent = runCatching { wm.scanResults }.getOrNull().orEmpty().filter { now - it.timestamp / 1000 < withinMs }
+        @Suppress("DEPRECATION")
+        return if (recent.isEmpty()) null else recent.any { it.SSID == ssid }
     }
 
     @SuppressLint("MissingPermission")

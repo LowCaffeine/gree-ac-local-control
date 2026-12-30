@@ -66,9 +66,6 @@ private val EXTRAS = listOf(
     Extra("Air", "Fresh air") { AcIcons.Breeze },
 )
 
-/** Accent for "on" tiles: the current mode's own colour (palette A, as in v1). */
-private fun accentFor(mode: AcMode) = mode.style
-
 @Composable
 private fun animationsOff(): Boolean {
     val ctx = LocalContext.current
@@ -86,7 +83,7 @@ fun AdvancedSection(
     enabled: Boolean,
     onToggleOpen: () -> Unit,
     onSwing: (field: String, value: Int) -> Unit,
-    onToggle: (field: String, on: Boolean) -> Unit,
+    onToggle: (field: String) -> Unit,
 ) {
     val noAnim = animationsOff()
     Column {
@@ -136,10 +133,10 @@ private fun AdvancedContent(
     d: AcUi,
     enabled: Boolean,
     onSwing: (String, Int) -> Unit,
-    onToggle: (String, Boolean) -> Unit,
+    onToggle: (String) -> Unit,
 ) {
     val mode = AcMode.of(d.mod)
-    val accent = accentFor(mode)
+    val accent = mode.style // "on" tiles take the current mode's colour
     val haptic = LocalHapticFeedback.current
     val extras = EXTRAS.filter { d.supports(it.field) }
     val hasSwing = d.supports("SwUpDn") || d.supports("SwingLfRig")
@@ -178,7 +175,7 @@ private fun AdvancedContent(
                                 modifier = Modifier.weight(1f).height(64.dp),
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggle(e.field, !on)
+                                onToggle(e.field)
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -194,7 +191,7 @@ private fun AdvancedContent(
                         modifier = Modifier.fillMaxWidth().height(60.dp),
                     ) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggle("Blo", !on)
+                        onToggle("Blo")
                     }
                 }
             }

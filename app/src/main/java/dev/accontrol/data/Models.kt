@@ -50,7 +50,6 @@ data class AcUi(
     }
 
     val running get() = online && pow == 1
-    val shortId get() = mac.takeLast(4)
 }
 
 /** An unpaired Gree module's own hotspot, seen in a Wi-Fi scan. */

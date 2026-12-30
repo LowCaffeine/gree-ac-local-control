@@ -23,15 +23,15 @@ class NetHelper(context: Context) {
     /** The home Wi-Fi network (preferring the active one), so sockets skip mobile data / VPN routing. */
     @Suppress("DEPRECATION")
     fun wifiNetwork(): Network? {
-        cm.activeNetwork?.let { n ->
-            if (cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) return n
-        }
+        // A VPN running over Wi-Fi can report the Wi-Fi transport too, but can't reach the ACs.
+        fun NetworkCapabilities.isWifi() =
+            hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        cm.activeNetwork?.let { n -> if (cm.getNetworkCapabilities(n)?.isWifi() == true) return n }
         return cm.allNetworks.firstOrNull { n ->
             val c = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
-            c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            c.isWifi() && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } ?: cm.allNetworks.firstOrNull { n ->
-            cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            cm.getNetworkCapabilities(n)?.isWifi() == true
         }
     }
 
@@ -62,6 +62,13 @@ class NetHelper(context: Context) {
         return out.toList()
     }
 
+    /** Every other address on the Wi-Fi link, or none if the network is unusually large. */
+    fun hostAddresses(): List<InetAddress> {
+        val la = wifiNetwork()?.let { cm.getLinkProperties(it) }?.linkAddresses
+            ?.firstOrNull { it.address is Inet4Address } ?: return emptyList()
+        return hostsIn(la.address.address, la.prefixLength).map { InetAddress.getByAddress(it) }
+    }
+
     /** Needed on many phones to receive replies to a broadcast. */
     suspend fun <T> withMulticastLock(block: suspend () -> T): T {
         val lock = wm.createMulticastLock("ac-control-scan").apply { setReferenceCounted(false) }
@@ -78,45 +85,67 @@ class NetHelper(context: Context) {
     val wifiName: StateFlow<String?> = _wifiName
     private val _onWifi = MutableStateFlow(false)
     val onWifi: StateFlow<Boolean> = _onWifi
+    private val _network = MutableStateFlow<Network?>(null)
+    /** The Wi-Fi connection itself; changes with every new connection, even when the name is hidden. */
+    val network: StateFlow<Network?> = _network
     private var watcher: ConnectivityManager.NetworkCallback? = null
+
+    /** Wi-Fi networks connected right now, and the names read for them. A network never gets another one's name. */
+    private val connected = LinkedHashSet<Network>()
+    private val names = HashMap<Network, String>()
 
     /**
      * Follows the Wi-Fi connection (including moves between the router and the extender).
-     * Android only reveals the Wi-Fi name to apps with location access; call again after
-     * that permission is granted.
+     * Android only reveals the Wi-Fi name to apps with location access that are on screen;
+     * call again when that may have changed.
      */
+    @Synchronized
     fun watchWifi() {
         watcher?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        connected.clear()
         val req = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) // skips the AC's own hotspot during setup
             .build()
         val cb = if (Build.VERSION.SDK_INT >= 31) {
             object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
-                override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) = update(c)
-                override fun onLost(n: Network) = lost()
+                override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) = update(this, n, c)
+                override fun onLost(n: Network) = lost(this, n)
             }
         } else {
             object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) = update(c)
-                override fun onLost(n: Network) = lost()
+                override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) = update(this, n, c)
+                override fun onLost(n: Network) = lost(this, n)
             }
         }
         watcher = cb
         runCatching { cm.registerNetworkCallback(req, cb) }
-        _onWifi.value = isOnWifi()
-        if (_onWifi.value) currentSsid()?.let { _wifiName.value = it }
+        // Networks already connected are reported right away; without any, nothing is.
+        if (!isOnWifi()) publish()
     }
 
-    private fun update(c: NetworkCapabilities) {
-        _onWifi.value = true
-        val fromCaps = if (Build.VERSION.SDK_INT >= 29) (c.transportInfo as? WifiInfo)?.ssid?.let(::clean) else null
-        (fromCaps ?: currentSsid())?.let { _wifiName.value = it }
+    @Synchronized
+    private fun update(from: ConnectivityManager.NetworkCallback, n: Network, c: NetworkCapabilities) {
+        if (from !== watcher) return
+        connected += n
+        val name = if (Build.VERSION.SDK_INT >= 31) (c.transportInfo as? WifiInfo)?.ssid?.let(::clean) else currentSsid()
+        if (name != null) names[n] = name
+        publish()
     }
 
-    private fun lost() {
-        _onWifi.value = isOnWifi()
-        if (!_onWifi.value) _wifiName.value = null
+    @Synchronized
+    private fun lost(from: ConnectivityManager.NetworkCallback, n: Network) {
+        if (from !== watcher) return
+        connected -= n
+        names -= n
+        publish()
+    }
+
+    private fun publish() {
+        val current = wifiNetwork()?.takeIf { it in connected } ?: connected.lastOrNull()
+        _wifiName.value = current?.let { names[it] }
+        _onWifi.value = current != null
+        _network.value = current
     }
 
     private fun clean(raw: String): String? {
@@ -131,4 +160,13 @@ class NetHelper(context: Context) {
         val raw = runCatching { wm.connectionInfo?.ssid }.getOrNull() ?: return null
         return clean(raw)
     }
+}
+
+/** The usable IPv4 addresses in the network of [ip] with [prefix], without [ip] itself. Empty beyond 510 hosts. */
+internal fun hostsIn(ip: ByteArray, prefix: Int): List<ByteArray> {
+    if (prefix !in 23..30) return emptyList()
+    val self = ip.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xff) }
+    val base = self and (-1 shl (32 - prefix))
+    return (1 until (1 shl (32 - prefix)) - 1).map { base + it }.filter { it != self }
+        .map { byteArrayOf((it ushr 24).toByte(), (it ushr 16).toByte(), (it ushr 8).toByte(), it.toByte()) }
 }

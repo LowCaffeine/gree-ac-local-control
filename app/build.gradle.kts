@@ -35,8 +35,8 @@ android {
         applicationId = "dev.accontrol"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 10
+        versionName = "2.7"
     }
 
     signingConfigs {
@@ -94,6 +94,10 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
+    // Phone <-> watch link (Wearable Data Layer)
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

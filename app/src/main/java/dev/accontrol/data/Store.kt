@@ -47,6 +47,16 @@ class Store(context: Context) {
         get() = prefs.getString("lastSsid", null)
         set(v) = prefs.edit().putString("lastSsid", v).apply()
 
+    /** Names of the Wi-Fi networks where your ACs have answered. */
+    var acNetworks: Set<String>
+        get() = prefs.getStringSet("acNetworks", null)?.toSet().orEmpty()
+        set(v) = prefs.edit().putStringSet("acNetworks", v).apply()
+
+    /** ACs you removed. They stay away until you search yourself or add them again. */
+    var removed: Set<String>
+        get() = prefs.getStringSet("removed", null)?.toSet().orEmpty()
+        set(v) = prefs.edit().putStringSet("removed", v).apply()
+
     /**
      * Your names for ACs, keyed by the end of the MAC (as it appears in the AC's
      * hotspot name, e.g. "a1b2c3d4" or "e5f6"). Used for new ACs and hotspot labels.

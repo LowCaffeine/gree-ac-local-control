@@ -42,12 +42,15 @@ If the vendor app offers a firmware update for the AC's Wi‑Fi module, **declin
 
 - **Home screen:** one card per AC with mode, fan speed, setpoint, room temperature (when the unit reports it) and a power button. Pull down or tap ⟳ to search again.
 - **Reorder:** press and hold a card to rearrange, then tap ✓ to save.
+- **Remove an AC:** press and hold a card, then tap the red **−**. The AC stays away until you tap ⟳ while it's on your Wi‑Fi, or add it again. It keeps its name.
 - **Rename:** open an AC and tap its name.
 - **AC screen:** 270° temperature dial (drag the ring or use − / +), mode tiles (Auto, Cool, Dry, Fan, Heat) and fan speed (Auto, 1–5).
 - **Advanced controls**, shown only when your unit supports them: vertical/horizontal swing, Turbo, Quiet, Sleep, display light, Ioniser (Health), Fresh air, X‑Fan (coil drying).
 - **Add an AC (+):** lists nearby AC hotspots by signal strength and sends your home Wi‑Fi details to the module, then waits for it to join your network.
 - **Local only:** device keys, names and last known IPs are stored on the phone. Status is polled every 5 s, only while the app is open.
 - ACs are tracked by MAC address, so they keep working when the router hands out a new IP.
+- **Finding ACs:** the app broadcasts a search. Because some routers and extenders don't pass broadcasts on, it also asks each address on your network when you tap ⟳ or add an AC, and about once a minute while an AC is offline on a Wi‑Fi where your ACs have answered before.
+- **Wear OS companion (optional):** list, dial with rotary or touch-bezel control, mode, fan and advanced settings. The watch is a remote for the phone app: it asks the phone, and the phone talks to the ACs.
 
 ## Install
 
@@ -63,6 +66,8 @@ Your phone needs to be on the **same Wi‑Fi network** as the ACs.
 
 > The Wear OS APK on the Releases page is built separately. Its source code is not included in this repository.
 
+The watch works through the phone app, so install **the same version on both**. The phone must be on the same Wi‑Fi as the ACs.
+
 Download `AC-Control-WearOS-vX.Y.apk` from the same Releases page, turn on *Developer options → Wireless debugging* on the watch, then from a computer with `adb` on the same Wi‑Fi:
 
 ```sh
@@ -76,15 +81,20 @@ adb -s WATCH_IP:PORT install -r AC-Control-WearOS-vX.Y.apk
 | Permission | Why |
 |------------|-----|
 | Internet, network/Wi‑Fi state, multicast | UDP to the ACs on your local network |
-| Location / Nearby Wi‑Fi devices | Only for *Add an AC*: Android requires it to list nearby AC hotspots and read the current Wi‑Fi name |
+| Location (precise) / Nearby Wi‑Fi devices | Android requires it to list nearby AC hotspots and read the current Wi‑Fi name. Controlling ACs works without it |
 
 ## Adding an AC to your Wi‑Fi
 
 ### In the app (recommended)
 
 1. Put the AC in pairing mode. On many remotes: hold **MODE + WiFi** until it beeps.
-2. In the app tap **+**, pick the AC's hotspot, enter your **2.4 GHz** Wi‑Fi name and password, then tap Connect.
-3. The phone briefly joins the AC hotspot, sends your Wi‑Fi details, returns to your Wi‑Fi and waits (up to 90 s) for the AC to appear.
+2. Turn on **Location** on the phone. Android hides nearby Wi‑Fi networks from apps while it's off.
+3. In the app tap **+**, pick the AC's hotspot, enter your **2.4 GHz** Wi‑Fi name and password, then tap Connect.
+4. The phone briefly joins the AC hotspot, sends your Wi‑Fi details, returns to your Wi‑Fi and waits (up to 90 s) for the AC to appear.
+
+If an AC stops connecting, for example after a Wi‑Fi password change, add it again the same way. You don't need to remove it first, and it keeps its name.
+
+If the hotspot isn't listed, wait two minutes and tap *Search again* (Android limits how often apps can search), or type its name.
 
 ### Manual method (UDP)
 
@@ -139,13 +149,13 @@ Then either:
 Signing keys are never stored in the repo. Either:
 
 - **Locally:** copy `keystore/keystore.properties.example` to `keystore/keystore.properties`, fill it in and put your `.jks` next to it (both are git‑ignored), or
-- **CI:** `.github/workflows/release.yml` builds a signed APK using these repository secrets: `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`. Pushing a tag like `v2.1` builds the APK and attaches it to a GitHub Release.
+- **CI:** `.github/workflows/release.yml` builds a signed APK using these repository secrets: `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`. Pushing a tag like `v2.7` builds the APK and attaches it to a GitHub Release.
 
 Keep your keystore safe: Android only installs an update over the existing app if it's signed with the same key.
 
 ## Tests
 
-`app/src/test/.../GreeClientTest.kt` runs the client over real UDP against `tools/fake_ac.py`, a fake AC written with Python's `cryptography` package (one ECB unit, one GCM‑only unit). The UDP tests are skipped unless the ports are set:
+`core/src/test/.../GreeClientTest.kt` runs the client over real UDP against `tools/fake_ac.py`, a fake AC written with Python's `cryptography` package (one ECB unit, one GCM‑only unit). The UDP tests are skipped unless the ports are set:
 
 ```sh
 python3 tools/fake_ac.py 17000 ecb aabbcc000001 &
@@ -155,7 +165,7 @@ FAKE_AC_ECB=17000 FAKE_AC_GCM=17001 gradle testReleaseUnitTest
 
 ## Protocol summary
 
-Source: `app/src/main/java/dev/accontrol/gree/`
+Source: `core/src/main/java/dev/accontrol/gree/`
 
 - AES‑128‑ECB with the generic key `a3K8Bx%2r8Y7#xDh`, PKCS7, Base64 (older modules).
 - AES‑128‑GCM with the generic GCM key, fixed nonce and AAD `qualcomm-test` (newer modules).
